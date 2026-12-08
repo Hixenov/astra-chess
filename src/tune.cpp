@@ -35,7 +35,8 @@ int runDatagen(int games, int depth, std::uint64_t seed, const std::string& outF
     Rng rng(seed);
     long long positions = 0;
     int finished = 0;
-    std::cout << "datagen: " << games << " games at depth " << depth << " -> " << outFile << std::endl;
+    std::cout << "datagen: " << games << " games at " << (depth >= 1000 ? "soft nodes " : "depth ") << depth << " -> "
+              << outFile << (eval::activeNetwork() ? " (NNUE)" : " (classical eval)") << std::endl;
 
     for (int g = 0; g < games; ++g) {
         Position pos;
@@ -64,7 +65,9 @@ int runDatagen(int games, int depth, std::uint64_t seed, const std::string& outF
             MoveList ml;
             if (generateLegal(pos, ml) == 0) { result = pos.inCheck() ? (pos.sideToMove() == WHITE ? 0.0 : 1.0) : 0.5; decided = true; break; }
             if (pos.isDraw(0)) { result = 0.5; decided = true; break; }
-            Limits lim; lim.depth = depth;
+            Limits lim;
+            if (depth >= 1000) { lim.softNodes = std::uint64_t(depth); lim.nodes = std::uint64_t(depth) * 8; }
+            else lim.depth = depth;
             const SearchResult r = searcher.think(pos, lim, false);
             const int white = pos.sideToMove() == WHITE ? r.score : -r.score;
             if (!pos.inCheck() && !isTactical(r.best) && std::abs(r.score) < 2000)

@@ -2,6 +2,10 @@
 // Astra Chess - Copyright (C) Astra Chess contributors. See LICENSE.
 #include <iostream>
 #include <string>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include "eval.h"
 #include "movegen.h"
@@ -21,6 +25,9 @@ static std::string joinArgs(int argc, char** argv, int from) {
 }
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    _setmode(_fileno(stdout), _O_BINARY);  // plain "\n" line endings, same output as on Unix
+#endif
     Position::init();
     eval::init();
     const std::string a1 = argc > 1 ? argv[1] : "";
@@ -57,12 +64,13 @@ int main(int argc, char** argv) {
     }
     if (a1 == "--train-nnue") {
         if (argc < 4) {
-            std::cerr << "usage: astra --train-nnue <data> <out.nnue> [hidden=64] [epochs=40] [lambda=0.5] [threads=auto] [lr=0.004]\n";
+            std::cerr << "usage: astra --train-nnue <data> <out.nnue> [hidden=256] [epochs=20] [lambda=0.75] [threads=auto]"
+                         " [lr=0.002] [buckets=8]\n";
             return 2;
         }
-        return runTrain(argv[2], argv[3], argc > 4 ? std::stoi(argv[4]) : 64, argc > 5 ? std::stoi(argv[5]) : 40,
-                        argc > 6 ? std::stod(argv[6]) : 0.5, argc > 7 ? std::stoi(argv[7]) : 0,
-                        argc > 8 ? std::stod(argv[8]) : 0.004);
+        return runTrain(argv[2], argv[3], argc > 4 ? std::stoi(argv[4]) : 256, argc > 5 ? std::stoi(argv[5]) : 20,
+                        argc > 6 ? std::stod(argv[6]) : 0.75, argc > 7 ? std::stoi(argv[7]) : 0,
+                        argc > 8 ? std::stod(argv[8]) : 0.002, argc > 9 ? std::stoi(argv[9]) : 8);
     }
     if (a1 == "--tune") {
         if (argc < 3) { std::cerr << "usage: astra --tune <datafile> [iterations=30] [paramfile=tuned_params.txt]\n"; return 2; }

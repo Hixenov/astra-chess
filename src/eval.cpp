@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "embedded_net.h"
+
 namespace astra {
 namespace eval {
 
@@ -67,6 +69,7 @@ Bitboard adjFiles[8];
 nnue::Network g_net;
 bool g_loaded = false;
 bool g_use = false;
+bool g_embedded = false;  // the loaded network is the compiled-in default
 
 int centerDist(Square s) {  // 0 in a corner .. 6 in the centre
     const int f = fileOf(s), r = rankOf(s);
@@ -116,7 +119,21 @@ void init() {
         passedMask[WHITE][s] = w & files;
         passedMask[BLACK][s] = b & files;
     }
+    loadEmbeddedNetwork();
 }
+
+bool loadEmbeddedNetwork() {
+    if (kEmbeddedNetSize == 0) return false;
+    nnue::Network n;
+    std::string err;
+    if (!nnue::loadFromMemory(kEmbeddedNet, kEmbeddedNetSize, n, err)) return false;
+    g_net = std::move(n);
+    g_loaded = true;
+    g_use = true;
+    g_embedded = true;
+    return true;
+}
+bool embeddedNetworkActive() { return g_loaded && g_embedded; }
 
 int evaluateClassical(const Position& pos) {
     const int mgVal[6] = {MG_PAWN, P(MG_N), P(MG_B), P(MG_R), P(MG_Q), 0};
@@ -245,7 +262,10 @@ int evaluateClassical(const Position& pos) {
 int evaluate(const Position& pos) {
     if (const nnue::Network* net = pos.network()) {
         if (pos.insufficientMaterial()) return 0;
-        return nnue::evaluate(*net, pos.accumulator(), pos.sideToMove());
+        int v = nnue::evaluate(*net, pos.accumulator(), pos.sideToMove(), popcount(pos.occupied()));
+        // Fade the evaluation towards a draw as the 50-move counter runs up.
+        v = v * (200 - pos.halfmoveClock()) / 200;
+        return std::clamp(v, -MATE_IN_MAX + 1, MATE_IN_MAX - 1);
     }
     return evaluateClassical(pos);
 }
@@ -255,9 +275,10 @@ bool loadNetwork(const std::string& path, std::string& err) {
     if (!nnue::load(path, n, err)) return false;
     g_net = std::move(n);
     g_loaded = true;
+    g_embedded = false;
     return true;
 }
-void unloadNetwork() { g_loaded = false; g_net = nnue::Network{}; }
+void unloadNetwork() { g_loaded = false; g_embedded = false; g_net = nnue::Network{}; }
 const nnue::Network* activeNetwork() { return (g_use && g_loaded) ? &g_net : nullptr; }
 const nnue::Network* loadedNetwork() { return g_loaded ? &g_net : nullptr; }
 void setUseNnue(bool on) { g_use = on; }

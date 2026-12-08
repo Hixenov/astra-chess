@@ -19,7 +19,8 @@ struct Limits {
     long long movetime = -1;
     long long wtime = -1, btime = -1, winc = 0, binc = 0;
     int movestogo = 0;
-    std::uint64_t nodes = 0;  // 0 = unlimited
+    std::uint64_t nodes = 0;      // 0 = unlimited (hard limit)
+    std::uint64_t softNodes = 0;  // 0 = unlimited; stop after the iteration that passes it (data generation)
     bool infinite = false;
     int multiPv = 1;
     int moveOverheadMs = 10;
@@ -46,22 +47,29 @@ public:
     SearchResult think(Position& pos, const Limits& limits, bool printInfo = true);
 
 private:
-    int search(Position& pos, int depth, int alpha, int beta, int ply, bool allowNull);
+    static constexpr int SS_OFF = 6;  // stack_[ply + SS_OFF]; lets ss-1 .. ss-6 be read at the root
+    struct Stack {
+        Move move = MOVE_NONE;
+        Move excluded = MOVE_NONE;
+        int staticEval = VALUE_NONE;
+        int doubleExt = 0;
+        std::int16_t* cont = nullptr;  // continuation-history slice of the move made at this ply
+    };
+
+    int search(Position& pos, int depth, int alpha, int beta, int ply, bool cutNode);
     int qsearch(Position& pos, int alpha, int beta, int ply);
     void checkLimits();
+    int quietScore(const Position& pos, Move m, int ply) const;
     int scoreMove(const Position& pos, Move m, Move ttMove, int ply) const;
-    void updateCaptureStats(const Position& pos, Move bestCapture, const Move* caps, int nCaps, int depth);
-    void updateQuietStats(const Position& pos, Move best, const Move* quiets, int nQuiets, int depth, int ply);
+    void updateCaptureStats(const Position& pos, Move bestCapture, const Move* caps, int nCaps, int bonus);
+    void updateQuietStats(const Position& pos, Move best, const Move* quiets, int nQuiets, int bonus, int ply);
+    void updateContinuation(int ply, Piece pc, Square to, int delta);
+    void makeMoveSs(Position& pos, Move m, int ply);
+    int correctedEval(const Position& pos, int raw) const;
+    void updateCorrection(const Position& pos, int diff, int depth);
     struct PvLine { int score = 0; int len = 0; Move moves[MAX_PLY + 1]; };
     void printInfo(int depth, int multipvIdx, bool multi, const PvLine& line, long long elapsedMs) const;
-
-    // Pawn-structure correction history: learns the systematic error of the static evaluation.
-    static constexpr int CORR_BITS = 14;
-    static constexpr int CORR_GRAIN = 256;
-    static constexpr int CORR_LIMIT = 48 * CORR_GRAIN;
-    static int corrIndex(const Position& pos) { return int(pos.pawnKey() >> (64 - CORR_BITS)); }
-    int correction(const Position& pos) const { return corrHist_[pos.sideToMove()][corrIndex(pos)] / CORR_GRAIN; }
-    void updateCorrection(const Position& pos, int depth, int diff);
+    void resetStack();
 
     void init();
     void clearLocal();
@@ -91,18 +99,19 @@ private:
     std::uint64_t nodeLimit_ = 0;
     bool verbose_ = true;
 
+    Stack stack_[MAX_PLY + SS_OFF + 4];
     Move pv_[MAX_PLY + 1][MAX_PLY + 1];
     int pvLen_[MAX_PLY + 1];
-    Move killers_[MAX_PLY + 2][2];
+    Move killers_[MAX_PLY + 4][2];
     int history_[2][64][64];
     Move counter_[64][64];
-    int capHist_[12][64][6];       // [moving piece][to][captured type]
-    Move excludedMove_[MAX_PLY + 2];  // move excluded at this ply (singular extension search)
+    int capHist_[12][64][6];  // [moving piece][to][captured type]
+    static constexpr int CORR_SIZE = 16384;
+    int corrHist_[2][CORR_SIZE];  // pawn-structure correction of the static evaluation
     std::vector<std::int16_t> contHist_;  // [prevPiece][prevTo][piece][to]
-    static int contIndex(Piece pp, Square pt, Piece p, Square t) { return ((int(pp) * 64 + pt) * 12 + int(p)) * 64 + t; }
-    int evalStack_[MAX_PLY + 2];
+    std::vector<std::int16_t> contDummy_;  // read-only zero slice for "no previous move"
+    std::int16_t* contSlice(Piece pc, Square to) { return &contHist_[(std::size_t(pc) * 64 + to) * 768]; }
     int lmrTable_[64][64];
-    std::int16_t corrHist_[2][1 << CORR_BITS];
 };
 
 }  // namespace astra

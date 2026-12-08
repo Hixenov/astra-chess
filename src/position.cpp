@@ -59,7 +59,6 @@ Position::Position() {
     for (auto& b : byType_) b = 0;
     for (auto& b : byColor_) b = 0;
     states_.reserve(1024);
-    accs_.reserve(1024);
 }
 
 Key Position::computeKey() const {
@@ -215,18 +214,16 @@ void Position::makeMove(Move m) {
     const int fl = flagOf(m);
     const Piece pc = board_[from];
 
-    if (net_) accs_.push_back(accs_.back());
-    nnue::Accumulator* acc = net_ ? &accs_.back() : nullptr;
-
+    nnue::Delta delta;
     auto put = [&](Piece p, Square s) {
         putRaw(p, s);
         key_ ^= zobPiece[p][s];
-        if (acc) nnue::addFeature(*net_, *acc, p, s);
+        delta.addP[delta.nAdd] = p; delta.addS[delta.nAdd++] = s;
     };
     auto rem = [&](Piece p, Square s) {
         removeRaw(p, s);
         key_ ^= zobPiece[p][s];
-        if (acc) nnue::subFeature(*net_, *acc, p, s);
+        delta.subP[delta.nSub] = p; delta.subS[delta.nSub++] = s;
     };
 
     if (ep_ != SQ_NONE) key_ ^= zobEp[fileOf(ep_)];
@@ -276,6 +273,11 @@ void Position::makeMove(Move m) {
     stm_ = them;
     key_ ^= zobSide;
     updateCheckInfo();
+    if (net_) {
+        accs_.emplace_back();
+        const std::size_t n = accs_.size();
+        nnue::applyDelta(*net_, accs_[n - 2], accs_[n - 1], delta);
+    }
 }
 
 void Position::unmakeMove() {
@@ -317,7 +319,11 @@ void Position::unmakeMove() {
 
 void Position::makeNull() {
     states_.push_back(StateInfo{key_, checkers_, pinned_, castling_, ep_, halfmove_, NO_PIECE, MOVE_NONE});
-    if (net_) accs_.push_back(accs_.back());
+    if (net_) {
+        accs_.emplace_back();
+        const std::size_t n = accs_.size();
+        nnue::applyDelta(*net_, accs_[n - 2], accs_[n - 1], nnue::Delta{});
+    }
     if (ep_ != SQ_NONE) { key_ ^= zobEp[fileOf(ep_)]; ep_ = SQ_NONE; }
     key_ ^= zobSide;
     stm_ = ~stm_;
@@ -463,7 +469,10 @@ bool Position::isDraw(int ply) const {
 void Position::attachNetwork(const nnue::Network* net) {
     net_ = net;
     accs_.clear();
-    if (net_) refreshAccumulator();
+    if (net_) {
+        accs_.reserve(MAX_PLY + 64);
+        refreshAccumulator();
+    }
 }
 
 void Position::refreshAccumulator() {

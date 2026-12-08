@@ -1,4 +1,8 @@
 build/
+build-msvc/
+nnue_work/
+*.exe
+*.obj
 astra
 astra-*
 *.nnue

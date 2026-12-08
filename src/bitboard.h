@@ -3,6 +3,9 @@
 // Astra Chess - bitboards and attack tables (magic bitboards for sliders)
 #pragma once
 #include "types.h"
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
 
 namespace astra {
 
@@ -19,8 +22,13 @@ constexpr Bitboard bit(Square s) { return 1ULL << s; }
 constexpr Bitboard fileBB(int f) { return FILE_A << f; }
 constexpr Bitboard rankBB(int r) { return RANK_1 << (8 * r); }
 
+#if defined(_MSC_VER) && !defined(__clang__)
+inline int popcount(Bitboard b) { return int(__popcnt64(b)); }
+inline Square lsb(Bitboard b) { unsigned long i; _BitScanForward64(&i, b); return Square(i); }
+#else
 inline int popcount(Bitboard b) { return __builtin_popcountll(b); }
 inline Square lsb(Bitboard b) { return __builtin_ctzll(b); }
+#endif
 inline Square popLsb(Bitboard& b) { Square s = lsb(b); b &= b - 1; return s; }
 constexpr bool moreThanOne(Bitboard b) { return b & (b - 1); }
 

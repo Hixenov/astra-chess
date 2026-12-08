@@ -17,7 +17,8 @@ Supports `Threads` (multi-core search), `MultiPV` analysis, `Hash`, `Move Overhe
 ## Build and run
 
 ```bash
-make            # or: make native (adds -march=native)   |   make static (static binary)
+make            # x86-64: AVX2 build | make ARCHFLAGS=  (SSE2 only) | make native | make static
+build.bat       # Windows with Visual Studio Build Tools (MSVC)
 make test       # self-test + UCI protocol tests
 ./astra         # speaks UCI
 ./astra --bench 9
@@ -81,11 +82,12 @@ python3 tools/match.py ./astra ./astra-old --games 1000 --movetime 100 --concurr
 * SEE does not exclude absolutely pinned recapturers; promotions/en passant count as neutral.
 * Some tuned weights are odd (e.g. a negative 2nd-rank passed-pawn middlegame bonus); they fit the data but are
   unproven in long games.
+* The default build targets AVX2 (Haswell, 2013+) on x86-64; use `make ARCHFLAGS=` for older CPUs.
 * The classical evaluation is simple; no trained NNUE network is bundled (a first net trained on 1.5M positions was
   not proven stronger). Absolute strength is unmeasured.
 
 ## Roadmap
 
-1. Scale up NNUE: tens of millions of positions, larger hidden layer, king-bucketed features, SIMD; validate by games.
+1. Scale up NNUE: tens of millions of positions, king-bucketed features; validate by games.
 2. SPSA tuning of search constants; longer-time-control validation on a multi-core machine.
 3. Gauntlet against rated engines to get an Elo anchor; Syzygy, pondering.

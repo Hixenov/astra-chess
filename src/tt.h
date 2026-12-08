@@ -2,18 +2,27 @@
 // Astra Chess - Copyright (C) Astra Chess contributors. See LICENSE.
 // Astra Chess - lock-free transposition table shared by all search threads.
 //
-// Each slot is two 64-bit words stored with relaxed atomics: `data` holds the payload and `check`
-// holds key ^ data. A torn read (two threads writing the same slot) makes key ^ data mismatch, so
-// the entry is simply treated as a miss. This is the standard lockless scheme used by Stockfish.
+// The table is an array of 64-byte clusters (one cache line), each holding 4 slots. A slot is two
+// 64-bit words stored with relaxed atomics: `data` holds the payload and `check` holds key ^ data.
+// A torn read (two threads writing the same slot) makes key ^ data mismatch, so the entry is simply
+// treated as a miss (the lockless scheme used by Stockfish/Crafty).
 //
-// 0.9: slots are grouped into 2-way buckets with an ageing field (6 bits, bumped once per search via
-// newSearch()). On a miss the entry with the lowest "depth minus age penalty" in the bucket is replaced,
-// so stale entries from earlier searches no longer block fresh, deeper ones.
+// Payload: score:16 | eval:16 | move:16 | depth:8 | bound:2 | pv:1 | generation:5
+// Replacement: same key > empty slot > lowest (depth - 8 * age).
 #pragma once
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <thread>
+#include <vector>
+
+#if defined(__SSE__) || defined(_M_X64) || defined(_M_AMD64) || defined(__x86_64__)
+#include <xmmintrin.h>
+#define ASTRA_PREFETCH(p) _mm_prefetch(reinterpret_cast<const char*>(p), _MM_HINT_T0)
+#else
+#define ASTRA_PREFETCH(p) ((void)0)
+#endif
 
 #include "types.h"
 
@@ -28,75 +37,97 @@ struct TTEntry {
     Move move = MOVE_NONE;
     std::int8_t depth = 0;
     std::uint8_t bound = BOUND_NONE;
+    bool pv = false;
 };
 
 class TranspositionTable {
 public:
+    static constexpr int CLUSTER = 4;
+
     void resize(std::size_t mb) {
-        std::size_t entries = std::max<std::size_t>(2, mb * 1024 * 1024 / sizeof(Slot));
-        std::size_t p = 2;
-        while (p * 2 <= entries) p *= 2;
-        slots_.reset(new Slot[p]);
+        std::size_t n = std::max<std::size_t>(1, mb * 1024 * 1024 / sizeof(Cluster));
+        std::size_t p = 1;
+        while (p * 2 <= n) p *= 2;
+        clusters_.reset();
+        clusters_.reset(new Cluster[p]);
         size_ = p;
-        mask_ = p - 2;  // bucket base index (even)
+        mask_ = p - 1;
         gen_ = 0;
     }
-    void clear() {
-        for (std::size_t i = 0; i < size_; ++i) {
-            slots_[i].check.store(0, std::memory_order_relaxed);
-            slots_[i].data.store(0, std::memory_order_relaxed);
+    // Clears in parallel: a 1-4 GB table would otherwise stall `ucinewgame` for seconds.
+    void clear(int threads = 0) {
+        if (threads <= 0) threads = int(std::max(1u, std::min(8u, std::thread::hardware_concurrency())));
+        if (size_ < 4096) threads = 1;
+        std::vector<std::thread> pool;
+        const std::size_t per = (size_ + threads - 1) / threads;
+        for (int t = 0; t < threads; ++t) {
+            pool.emplace_back([this, t, per]() {
+                const std::size_t a = std::min(size_, t * per), b = std::min(size_, a + per);
+                for (std::size_t i = a; i < b; ++i)
+                    for (Slot& s : clusters_[i].s) {
+                        s.check.store(0, std::memory_order_relaxed);
+                        s.data.store(0, std::memory_order_relaxed);
+                    }
+            });
         }
+        for (auto& th : pool) th.join();
         gen_ = 0;
     }
-    // Call once at the start of every search (before helper threads are started).
-    void newSearch() { gen_ = std::uint8_t((gen_ + 1) & 63); }
+    void newSearch() { gen_ = (gen_ + 1) & 31; }
+    void prefetch(Key key) const { ASTRA_PREFETCH(&clusters_[key & mask_]); }
 
     bool probe(Key key, TTEntry& out) const {
-        const Slot* b = &slots_[key & mask_];
-        for (int i = 0; i < 2; ++i) {
-            const std::uint64_t d = b[i].data.load(std::memory_order_relaxed);
-            const std::uint64_t c = b[i].check.load(std::memory_order_relaxed);
-            if ((c ^ d) != key) continue;
+        const Cluster& c = clusters_[key & mask_];
+        for (const Slot& s : c.s) {
+            const std::uint64_t d = s.data.load(std::memory_order_relaxed);
+            const std::uint64_t k = s.check.load(std::memory_order_relaxed);
+            if ((k ^ d) != key || d == 0) continue;
             out = unpack(key, d);
-            if (out.bound != BOUND_NONE) return true;
+            return out.bound != BOUND_NONE;
         }
         return false;
     }
-    // `always` forces replacement of the matching/victim slot (used by quiescence); otherwise depth-preferred.
-    void store(const TTEntry& e, bool always = false) {
-        Slot* b = &slots_[e.key & mask_];
+
+    void store(const TTEntry& e) {
+        Cluster& c = clusters_[e.key & mask_];
         Slot* victim = nullptr;
-        int worst = 1 << 30;
-        for (int i = 0; i < 2; ++i) {
-            const std::uint64_t od = b[i].data.load(std::memory_order_relaxed);
-            const std::uint64_t oc = b[i].check.load(std::memory_order_relaxed);
-            if ((oc ^ od) == e.key && unpack(e.key, od).bound != BOUND_NONE) {
-                const TTEntry old = unpack(e.key, od);
-                TTEntry n = e;
-                if (!always && ageOf(od) == gen_) {
-                    if (!(n.depth >= old.depth - 3 || n.bound == BOUND_EXACT)) return;
-                }
-                if (n.move == MOVE_NONE) n.move = old.move;
-                write(b[i], n);
-                return;
+        int victimScore = 1 << 30;
+        TTEntry n = e;
+        for (Slot& s : c.s) {
+            const std::uint64_t d = s.data.load(std::memory_order_relaxed);
+            const std::uint64_t k = s.check.load(std::memory_order_relaxed);
+            if (d == 0) {  // empty
+                if (victimScore > -1000) { victim = &s; victimScore = -1000; }
+                continue;
             }
-            const TTEntry old = unpack(0, od);
-            int worth;
-            if (old.bound == BOUND_NONE) worth = -100000;  // empty
-            else worth = int(old.depth) - 4 * ((gen_ - ageOf(od)) & 63);
-            if (worth < worst) { worst = worth; victim = &b[i]; }
+            if ((k ^ d) == e.key) {
+                const TTEntry old = unpack(e.key, d);
+                // Keep a deeper entry of the same position unless the new one is exact or from a newer search.
+                if (n.bound != BOUND_EXACT && n.depth + 4 < old.depth && genOf(d) == gen_) return;
+                if (n.move == MOVE_NONE) n.move = old.move;
+                victim = &s;
+                break;
+            }
+            const int age = (gen_ - genOf(d)) & 31;
+            const int score = int(std::int8_t((d >> 48) & 0xFF)) - 8 * age;
+            if (score < victimScore) { victim = &s; victimScore = score; }
         }
-        write(*victim, e);
+        const std::uint64_t nd = pack(n, gen_);
+        victim->data.store(nd, std::memory_order_relaxed);
+        victim->check.store(e.key ^ nd, std::memory_order_relaxed);
     }
+
+    // Permill of the first 1000 clusters' slots written during the current search.
     int hashfull() const {
-        const std::size_t n = std::min<std::size_t>(1000, size_);
+        const std::size_t n = std::min<std::size_t>(250, size_);
         if (!n) return 0;
         int used = 0;
-        for (std::size_t i = 0; i < n; ++i) {
-            const std::uint64_t d = slots_[i].data.load(std::memory_order_relaxed);
-            used += unpack(0, d).bound != BOUND_NONE && ageOf(d) == gen_;
-        }
-        return int(used * 1000 / n);
+        for (std::size_t i = 0; i < n; ++i)
+            for (const Slot& s : clusters_[i].s) {
+                const std::uint64_t d = s.data.load(std::memory_order_relaxed);
+                used += d != 0 && genOf(d) == gen_;
+            }
+        return int(used * 1000 / (n * CLUSTER));
     }
 
 private:
@@ -104,17 +135,15 @@ private:
         std::atomic<std::uint64_t> check{0};
         std::atomic<std::uint64_t> data{0};
     };
-    void write(Slot& s, const TTEntry& n) {
-        const std::uint64_t nd = pack(n) | (std::uint64_t(gen_) << 58);
-        s.data.store(nd, std::memory_order_relaxed);
-        s.check.store(n.key ^ nd, std::memory_order_relaxed);
-    }
-    static std::uint8_t ageOf(std::uint64_t d) { return std::uint8_t((d >> 58) & 63); }
-    // bits 56-57: bound, bits 58-63: age
-    static std::uint64_t pack(const TTEntry& e) {
+    struct alignas(64) Cluster {
+        Slot s[CLUSTER];
+    };
+    static int genOf(std::uint64_t d) { return int((d >> 59) & 31); }
+    static std::uint64_t pack(const TTEntry& e, int gen) {
         return std::uint64_t(std::uint16_t(e.score)) | (std::uint64_t(std::uint16_t(e.eval)) << 16) |
                (std::uint64_t(e.move) << 32) | (std::uint64_t(std::uint8_t(e.depth)) << 48) |
-               (std::uint64_t(e.bound & 3) << 56);
+               (std::uint64_t(e.bound & 3) << 56) | (std::uint64_t(e.pv ? 1 : 0) << 58) |
+               (std::uint64_t(gen & 31) << 59);
     }
     static TTEntry unpack(Key key, std::uint64_t d) {
         TTEntry e;
@@ -124,11 +153,12 @@ private:
         e.move = Move((d >> 32) & 0xFFFF);
         e.depth = std::int8_t((d >> 48) & 0xFF);
         e.bound = std::uint8_t((d >> 56) & 3);
+        e.pv = (d >> 58) & 1;
         return e;
     }
-    std::unique_ptr<Slot[]> slots_;
+    std::unique_ptr<Cluster[]> clusters_;
     std::size_t size_ = 0, mask_ = 0;
-    std::uint8_t gen_ = 0;
+    int gen_ = 0;
 };
 
 }  // namespace astra

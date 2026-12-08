@@ -6,6 +6,16 @@ TARGET   = astra.exe
 else
 TARGET   = astra
 endif
+
+# x86-64 builds use AVX2 (Haswell / 2013 or newer) for the NNUE inference. Override with
+# `make ARCHFLAGS=` for an SSE2-only binary (slower), or `make native` for this machine.
+UNAME_M := $(shell uname -m 2>/dev/null)
+ifneq ($(filter x86_64 amd64 AMD64,$(UNAME_M)),)
+ARCHFLAGS ?= -mavx2 -mbmi -mpopcnt
+else
+ARCHFLAGS ?=
+endif
+
 SRC      = $(wildcard src/*.cpp)
 OBJ      = $(SRC:src/%.cpp=build/%.o)
 
@@ -13,16 +23,16 @@ OBJ      = $(SRC:src/%.cpp=build/%.o)
 all: $(TARGET)
 
 $(TARGET): $(OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) $(ARCHFLAGS) -o $@ $^ $(LDFLAGS)
 
 build/%.o: src/%.cpp $(wildcard src/*.h) | build
-	$(CXX) $(CXXFLAGS) -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(ARCHFLAGS) -c -o $@ $<
 
 build:
 	mkdir -p build
 
 # Faster binary for your own machine (not portable): make native
-native: CXXFLAGS += -march=native
+native: ARCHFLAGS = -march=native
 native: clean $(TARGET)
 
 # Fully static binary (Linux / MinGW): runs on machines without matching runtime libraries

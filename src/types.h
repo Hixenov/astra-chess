@@ -14,6 +14,7 @@ using Move = std::uint16_t;
 
 constexpr Square SQ_NONE = 64;
 constexpr Move MOVE_NONE = 0;
+constexpr Move MOVE_NULL = 65;  // b1b1: never generated, marks a null move on the search stack
 constexpr int MAX_PLY = 128;
 constexpr int INF = 32000;
 constexpr int MATE = 31000;
