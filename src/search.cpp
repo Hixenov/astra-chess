@@ -763,6 +763,8 @@ SearchResult Searcher::think(Position& pos, const Limits& lim, bool verbose) {
         res.best = shown[0].moves[0];
         res.score = shown[0].score;
         res.depth = rootDepth_;
+        res.lines.clear();
+        for (const PvLine& l : shown) res.lines.push_back({l.moves[0], l.score});
         const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_).count();
         if (verbose_)
             for (int k = 0; k < mpv; ++k) printInfo(rootDepth_, k + 1, multi, shown[k], ms);
@@ -791,5 +793,29 @@ SearchResult Searcher::think(Position& pos, const Limits& lim, bool verbose) {
     pos.attachNetwork(nullptr);
     return res;
 }
+
+namespace strength {
+
+int levelFromElo(int elo) { return (std::clamp(elo, MIN_ELO, MAX_ELO) - MIN_ELO) * 20 / (MAX_ELO - MIN_ELO); }
+
+int depthLimit(int level) { return 1 + std::clamp(level, 0, 20) / 2; }
+
+Move pickMove(const std::vector<RootLine>& lines, int level, std::mt19937& rng) {
+    if (lines.empty()) return MOVE_NONE;
+    // Scheme after Stockfish's "Skill Level": each candidate gets a random bonus that grows with the
+    // weakness and with its distance from the best line, which keeps blunders plausible rather than absurd.
+    const int weakness = 120 - 2 * std::clamp(level, 0, 20);
+    const int top = lines.front().score;
+    const int delta = std::min(top - lines.back().score, 100);
+    Move best = lines.front().move;
+    int bestValue = -INF * 4;
+    for (const RootLine& l : lines) {
+        const int push = (weakness * (top - l.score) + delta * int(rng() % unsigned(weakness))) / 128;
+        if (l.score + push > bestValue) { bestValue = l.score + push; best = l.move; }
+    }
+    return best;
+}
+
+}  // namespace strength
 
 }  // namespace astra

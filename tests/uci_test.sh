@@ -241,7 +241,32 @@ go depth 9
 EOF
 grep -o 'nodes [0-9]*' "$TMP/r.txt" | awk '{if($2<prev){exit 1}; prev=$2}'
 
-# 15. Deterministic node count for a fixed-depth bench (regression signature).
+# 16. Reduced strength: options advertised, depth capped, legal move; analysis stays at full strength
+grep -q '^option name UCI_LimitStrength type check default false$' "$TMP/a.txt"
+grep -q '^option name UCI_Elo type spin default 1500 min 800 max 2400$' "$TMP/a.txt"
+uci "$TMP/s.txt" <<'EOF'
+setoption name UCI_LimitStrength value true
+setoption name UCI_Elo value 800
+position startpos moves e2e4
+go depth 20
+@wait 1
+EOF
+grep -Eq "$MOVE_RE" "$TMP/s.txt"
+grep -q '^info depth 1 .* multipv 4 ' "$TMP/s.txt"
+if grep -q '^info depth 2 ' "$TMP/s.txt"; then echo "depth not capped at Elo 800" >&2; exit 1; fi
+uci "$TMP/t.txt" <<'EOF'
+setoption name UCI_LimitStrength value true
+setoption name UCI_Elo value 800
+position startpos moves e2e4
+go infinite
+@sleep 0.3
+stop
+@wait 1
+EOF
+grep -q '^info depth 6 ' "$TMP/t.txt"
+if grep -q ' multipv ' "$TMP/t.txt"; then echo "analysis must not use the weak-play MultiPV" >&2; exit 1; fi
+
+# 17. Deterministic node count for a fixed-depth bench (regression signature).
 # A change that alters the search must update tests/bench_signature.txt (run with ASTRA_UPDATE_BENCH=1).
 BENCH=$($BIN --bench 6 | tail -1 | awk '{print $1}')
 if [ "${ASTRA_UPDATE_BENCH:-0}" = 1 ]; then

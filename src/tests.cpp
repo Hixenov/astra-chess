@@ -363,6 +363,29 @@ void testSearch() {
         const SearchResult r = s.think(p, lim, false);
         check(moveToUci(r.best) == "h5f7", "finds Qxf7# (got " + moveToUci(r.best) + ")");
     }
+    {
+        // Reduced strength: MultiPV lines are returned, the strongest level keeps a clearly best move,
+        // the weakest level sometimes deviates, and the Elo mapping is monotone and clamped.
+        Position p;
+        p.setFen(Position::startFen());
+        lim.depth = 3;
+        lim.multiPv = strength::MULTI_PV;
+        const SearchResult r = s.think(p, lim, false);
+        check(int(r.lines.size()) == strength::MULTI_PV && r.lines[0].move == r.best, "MultiPV root lines reported");
+        lim.multiPv = 1;
+        std::mt19937 rng(12345);
+        const std::vector<RootLine> lines = {{Move(1), 300}, {Move(2), 0}, {Move(3), -50}, {Move(4), -80}};
+        int topCount = 0, deviations = 0;
+        for (int i = 0; i < 300; ++i) {
+            topCount += strength::pickMove(lines, 20, rng) == Move(1);
+            deviations += strength::pickMove(lines, 0, rng) != Move(1);
+        }
+        check(topCount == 300, "level 20 keeps a move that is 3 pawns better");
+        check(deviations > 0, "level 0 sometimes plays a weaker move");
+        check(strength::levelFromElo(0) == 0 && strength::levelFromElo(99999) == 20 &&
+                  strength::levelFromElo(1500) < strength::levelFromElo(2000),
+              "Elo -> level mapping");
+    }
     std::cout << (g_failures != failuresBefore ? "FAILED" : "ok") << "\n";
 }
 

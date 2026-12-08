@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <vector>
 
 #include "movegen.h"
@@ -26,12 +27,29 @@ struct Limits {
     int moveOverheadMs = 10;
 };
 
+struct RootLine {
+    Move move = MOVE_NONE;
+    int score = 0;
+};
+
 struct SearchResult {
     Move best = MOVE_NONE;
     int score = 0;
     int depth = 0;
     std::uint64_t nodes = 0;
+    std::vector<RootLine> lines;  // root lines of the last completed iteration, best first (MultiPV)
 };
+
+// Reduced strength (UCI_LimitStrength / UCI_Elo). The mapping to Elo is a rough guess, not calibrated.
+namespace strength {
+constexpr int MIN_ELO = 800, MAX_ELO = 2400, DEFAULT_ELO = 1500;
+int levelFromElo(int elo);   // 0 (weakest) .. 20
+int depthLimit(int level);   // maximum search depth at this level
+constexpr int MULTI_PV = 4;  // candidate moves searched when strength is limited
+// Picks a move among the candidate lines: lower levels add more random noise to the scores, so they
+// sometimes prefer a worse move; level 20 nearly always plays the best line.
+Move pickMove(const std::vector<RootLine>& lines, int level, std::mt19937& rng);
+}  // namespace strength
 
 class Searcher {
 public:
