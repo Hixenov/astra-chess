@@ -2,10 +2,12 @@
 // Astra Chess - Copyright (C) Astra Chess contributors. See LICENSE.
 #include "uci.h"
 
+#include <algorithm>
 #include <atomic>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <thread>
 
@@ -38,6 +40,7 @@ public:
             else if (cmd == "position") cmdPosition(in);
             else if (cmd == "go") cmdGo(in);
             else if (cmd == "stop") stopSearch();
+            else if (cmd == "ponderhit") searcher_.ponderhit();
             else if (cmd == "setoption") cmdSetOption(in);
             else if (cmd == "d") say(pos_.fen());
             else if (cmd == "eval") cmdEval();
@@ -64,7 +67,11 @@ private:
         say("option name Threads type spin default 1 min 1 max 64");
         say("option name MultiPV type spin default 1 min 1 max 256");
         say("option name Move Overhead type spin default 10 min 0 max 5000");
+        say("option name Ponder type check default false");
         say("option name UCI_AnalyseMode type check default false");
+        say("option name UCI_LimitStrength type check default false");
+        say("option name UCI_Elo type spin default " + std::to_string(strength::DEFAULT_ELO) + " min " +
+            std::to_string(strength::MIN_ELO) + " max " + std::to_string(strength::MAX_ELO));
         const bool emb = eval::embeddedNetworkActive();
         say(std::string("option name UseNNUE type check default ") + (eval::useNnue() ? "true" : "false"));
         say(std::string("option name EvalFile type string default ") + (emb ? "<embedded>" : "<empty>"));
@@ -86,6 +93,10 @@ private:
             try { multiPv_ = std::max(1, std::min(256, std::stoi(value))); } catch (...) {}
         } else if (name == "Move Overhead") {
             try { overheadMs_ = std::max(0, std::min(5000, std::stoi(value))); } catch (...) {}
+        } else if (name == "UCI_LimitStrength") {
+            limitStrength_ = value == "true" || value == "1";
+        } else if (name == "UCI_Elo") {
+            try { elo_ = std::clamp(std::stoi(value), strength::MIN_ELO, strength::MAX_ELO); } catch (...) {}
         } else if (name == "Clear Hash") {
             searcher_.clear();
         } else if (name == "UseNNUE") {
@@ -151,15 +162,25 @@ private:
             else if (tok == "binc") { in >> lim.binc; }
             else if (tok == "movestogo") { in >> lim.movestogo; }
             else if (tok == "nodes") { in >> v; lim.nodes = std::uint64_t(std::max(0LL, v)); }
-            else if (tok == "infinite" || tok == "ponder") { lim.infinite = true; }
+            else if (tok == "infinite") { lim.infinite = true; }
+            else if (tok == "ponder") { lim.ponder = true; }
             else if (tok == "mate") { int n = 0; in >> n; lim.depth = std::min(lim.depth, std::max(1, 2 * n)); }
         }
+        // Reduced strength applies to games only; analysis (`go infinite`) always runs at full strength.
+        const bool weak = limitStrength_ && !lim.infinite;
+        const int level = strength::levelFromElo(elo_);
+        if (weak) {
+            lim.depth = std::min(lim.depth, strength::depthLimit(level));
+            lim.multiPv = std::max(lim.multiPv, strength::MULTI_PV);
+        }
+        searcher_.startClock(lim.ponder);
         Position copy = pos_;
-        worker_ = std::thread([this, copy, lim]() mutable {
-            const SearchResult r = searcher_.think(copy, lim, true);
-            if (lim.infinite) {  // UCI: do not report a move before "stop"
-                while (!stopFlag_.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+        worker_ = std::thread([this, copy, lim, weak, level]() mutable {
+            SearchResult r = searcher_.think(copy, lim, true);
+            if (weak && !r.lines.empty()) r.best = strength::pickMove(r.lines, level, rng_);
+            // UCI: no bestmove before "stop" (infinite) or before "stop"/"ponderhit" (pondering).
+            while ((lim.infinite || searcher_.pondering()) && !stopFlag_.load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             say("bestmove " + moveToUci(r.best));
         });
     }
@@ -207,6 +228,9 @@ private:
     bool positionOk_ = true;
     int multiPv_ = 1;
     int overheadMs_ = 10;
+    bool limitStrength_ = false;
+    int elo_ = strength::DEFAULT_ELO;
+    std::mt19937 rng_{std::random_device{}()};
     Searcher searcher_;
     std::thread worker_;
     std::atomic<bool> stopFlag_{false};

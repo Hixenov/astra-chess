@@ -101,13 +101,27 @@ std::uint64_t Searcher::totalNodes() const {
     return n;
 }
 
+void Searcher::startClock(bool ponder) {
+    tmStartNs_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(),
+                     std::memory_order_release);
+    pondering_.store(ponder, std::memory_order_release);
+}
+
+void Searcher::ponderhit() {
+    if (pondering()) startClock(false);
+}
+
+long long Searcher::tmElapsedMs() const {
+    const std::int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+    return (now - tmStartNs_.load(std::memory_order_acquire)) / 1'000'000;
+}
+
 void Searcher::checkLimits() {
     publishedNodes_.store(nodes_, std::memory_order_relaxed);
     if (rootDepth_ <= 1) return;  // always finish depth 1 so we have a move
+    if (pondering()) return;      // no limits until ponderhit
     if (nodeLimit_ && totalNodes() >= nodeLimit_) requestStop();
-    if (hardMs_ >= 0 &&
-        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_).count() >= hardMs_)
-        requestStop();
+    if (hardMs_ >= 0 && tmElapsedMs() >= hardMs_) requestStop();
 }
 
 // ---------------------------------------------------------------------------------------
@@ -661,6 +675,7 @@ SearchResult Searcher::think(Position& pos, const Limits& lim, bool verbose) {
     rootBest_ = MOVE_NONE;
     nodeLimit_ = lim.nodes;
     start_ = Clock::now();
+    if (!lim.ponder) startClock(false);  // for `go ponder` the UCI thread has already started the clock
     resetStack();
     tt_->newSearch();
     // History is aged rather than cleared between moves.
@@ -763,6 +778,8 @@ SearchResult Searcher::think(Position& pos, const Limits& lim, bool verbose) {
         res.best = shown[0].moves[0];
         res.score = shown[0].score;
         res.depth = rootDepth_;
+        res.lines.clear();
+        for (const PvLine& l : shown) res.lines.push_back({l.moves[0], l.score});
         const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start_).count();
         if (verbose_)
             for (int k = 0; k < mpv; ++k) printInfo(rootDepth_, k + 1, multi, shown[k], ms);
@@ -771,15 +788,15 @@ SearchResult Searcher::think(Position& pos, const Limits& lim, bool verbose) {
         lastBest = res.best;
         const int score0 = res.score;
         if (lim.softNodes && totalNodes() >= lim.softNodes) break;
-        if (timed && softMs_ >= 0 && rootDepth_ >= 4) {
+        if (timed && !pondering() && softMs_ >= 0 && rootDepth_ >= 4) {
             const double stability = std::max(0.55, 1.45 - 0.12 * stableIters);
             const double fall = prevIterScore == VALUE_NONE ? 1.0
                                 : std::clamp(1.0 + (prevIterScore - score0) / 120.0, 0.85, 1.6);
-            if (double(ms) >= double(softMs_) * stability * fall * 0.62) break;
+            if (double(tmElapsedMs()) >= double(softMs_) * stability * fall * 0.62) break;
         }
         prevIterScore = score0;
         if (!multi && std::abs(score0) >= MATE_IN_MAX && rootDepth_ >= 8 && (MATE - std::abs(score0)) * 2 + 4 <= rootDepth_ &&
-            !lim.infinite)
+            !lim.infinite && !pondering())
             break;
     }
     nRootExcluded_ = 0;
@@ -791,5 +808,29 @@ SearchResult Searcher::think(Position& pos, const Limits& lim, bool verbose) {
     pos.attachNetwork(nullptr);
     return res;
 }
+
+namespace strength {
+
+int levelFromElo(int elo) { return (std::clamp(elo, MIN_ELO, MAX_ELO) - MIN_ELO) * 20 / (MAX_ELO - MIN_ELO); }
+
+int depthLimit(int level) { return 1 + std::clamp(level, 0, 20) / 2; }
+
+Move pickMove(const std::vector<RootLine>& lines, int level, std::mt19937& rng) {
+    if (lines.empty()) return MOVE_NONE;
+    // Scheme after Stockfish's "Skill Level": each candidate gets a random bonus that grows with the
+    // weakness and with its distance from the best line, which keeps blunders plausible rather than absurd.
+    const int weakness = 120 - 2 * std::clamp(level, 0, 20);
+    const int top = lines.front().score;
+    const int delta = std::min(top - lines.back().score, 100);
+    Move best = lines.front().move;
+    int bestValue = -INF * 4;
+    for (const RootLine& l : lines) {
+        const int push = (weakness * (top - l.score) + delta * int(rng() % unsigned(weakness))) / 128;
+        if (l.score + push > bestValue) { bestValue = l.score + push; best = l.move; }
+    }
+    return best;
+}
+
+}  // namespace strength
 
 }  // namespace astra

@@ -32,12 +32,15 @@ build:
 	mkdir -p build
 
 # Faster binary for your own machine (not portable): make native
-native: ARCHFLAGS = -march=native
-native: clean $(TARGET)
+# (clean and the rebuild run as ordered sub-makes; as plain prerequisites `make -j` ran them in parallel)
+native:
+	$(MAKE) clean
+	$(MAKE) $(TARGET) ARCHFLAGS=-march=native
 
 # Fully static binary (Linux / MinGW): runs on machines without matching runtime libraries
-static: LDFLAGS += -static
-static: clean $(TARGET)
+static:
+	$(MAKE) clean
+	$(MAKE) $(TARGET) LDFLAGS="$(LDFLAGS) -static"
 
 test: $(TARGET)
 	./$(TARGET) --selftest

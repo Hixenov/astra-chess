@@ -236,6 +236,11 @@ void testRepetition() {
     check(q.insufficientMaterial(), "KN vs K insufficient");
     q.setFen("8/8/4k3/8/8/4KNN1/8/8 w - - 0 1");
     check(!q.insufficientMaterial(), "KNN vs K is not flagged");
+    q.setFen("8/8/4k3/8/8/4K3/8/R7 w - - 100 80");
+    check(q.isDraw(0), "50-move rule");
+    q.setFen("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 99 80");
+    q.makeMove(q.fromUci("a1a8"));
+    check(!q.isDraw(0), "checkmate on the 100th half-move is not a draw");
     std::cout << (g_failures != failuresBefore ? "FAILED" : "ok") << "\n";
 }
 
@@ -323,6 +328,12 @@ void testSearch() {
         check(r.score >= MATE_IN_MAX, "reports a mate score");
     }
     {
+        Position p;  // same mate with the 50-move counter at 99: the mate must still be found
+        p.setFen("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 99 80");
+        const SearchResult r = s.think(p, lim, false);
+        check(moveToUci(r.best) == "a1a8", "finds mate in 1 at half-move 99 (got " + moveToUci(r.best) + ")");
+    }
+    {
         Position p;  // black queen hangs to the knight
         p.setFen("rnb1kbnr/pppp1ppp/8/4p3/3Pq3/5N2/PPP1PPPP/RNBQKB1R w KQkq - 0 1");
         lim.depth = 5;
@@ -351,6 +362,29 @@ void testSearch() {
         lim.depth = 4;
         const SearchResult r = s.think(p, lim, false);
         check(moveToUci(r.best) == "h5f7", "finds Qxf7# (got " + moveToUci(r.best) + ")");
+    }
+    {
+        // Reduced strength: MultiPV lines are returned, the strongest level keeps a clearly best move,
+        // the weakest level sometimes deviates, and the Elo mapping is monotone and clamped.
+        Position p;
+        p.setFen(Position::startFen());
+        lim.depth = 3;
+        lim.multiPv = strength::MULTI_PV;
+        const SearchResult r = s.think(p, lim, false);
+        check(int(r.lines.size()) == strength::MULTI_PV && r.lines[0].move == r.best, "MultiPV root lines reported");
+        lim.multiPv = 1;
+        std::mt19937 rng(12345);
+        const std::vector<RootLine> lines = {{Move(1), 300}, {Move(2), 0}, {Move(3), -50}, {Move(4), -80}};
+        int topCount = 0, deviations = 0;
+        for (int i = 0; i < 300; ++i) {
+            topCount += strength::pickMove(lines, 20, rng) == Move(1);
+            deviations += strength::pickMove(lines, 0, rng) != Move(1);
+        }
+        check(topCount == 300, "level 20 keeps a move that is 3 pawns better");
+        check(deviations > 0, "level 0 sometimes plays a weaker move");
+        check(strength::levelFromElo(0) == 0 && strength::levelFromElo(99999) == 20 &&
+                  strength::levelFromElo(1500) < strength::levelFromElo(2000),
+              "Elo -> level mapping");
     }
     std::cout << (g_failures != failuresBefore ? "FAILED" : "ok") << "\n";
 }

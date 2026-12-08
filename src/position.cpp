@@ -448,7 +448,12 @@ bool Position::insufficientMaterial() const {
 }
 
 bool Position::isDraw(int ply) const {
-    if (halfmove_ >= 100) return true;
+    // 50-move rule: a checkmate delivered on the 100th half-move still wins (FIDE 9.3).
+    if (halfmove_ >= 100) {
+        if (!inCheck()) return true;
+        MoveList ml;
+        return generateLegal(*this, ml) > 0;
+    }
     if (insufficientMaterial()) return true;
     const int n = int(states_.size());
     int seen = 0;

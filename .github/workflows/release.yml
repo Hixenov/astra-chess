@@ -13,10 +13,18 @@ jobs:
             name: astra-linux-x86_64
             file: astra
             make: make static
+          - os: ubuntu-latest
+            name: astra-linux-x86_64-compat
+            file: astra
+            make: make static ARCHFLAGS=
           - os: windows-latest
             name: astra-windows-x86_64.exe
             file: astra.exe
             make: make static
+          - os: windows-latest
+            name: astra-windows-x86_64-compat.exe
+            file: astra.exe
+            make: make static ARCHFLAGS=
           - os: macos-latest
             name: astra-macos
             file: astra
@@ -32,7 +40,7 @@ jobs:
         with:
           msystem: MINGW64
           install: make mingw-w64-x86_64-gcc
-      - name: Build (portable baseline x86-64, no -march=native)
+      - name: Build (x86-64 with AVX2, or SSE2-only for the -compat variants; never -march=native)
         run: ${{ matrix.make }} -j2
       - name: Self-test
         run: ./${{ matrix.file }} --selftest
