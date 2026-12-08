@@ -28,6 +28,8 @@ bool loadNetwork(const std::string& path, std::string& err);
 void unloadNetwork();
 const nnue::Network* activeNetwork();  // nullptr when disabled or not loaded
 const nnue::Network* loadedNetwork();  // nullptr when not loaded (ignores UseNNUE)
+bool loadEmbeddedNetwork();     // (re)loads the compiled-in network; false if none is embedded
+bool embeddedNetworkActive();   // the loaded network is the compiled-in one
 void setUseNnue(bool on);
 bool useNnue();
 bool networkLoaded();

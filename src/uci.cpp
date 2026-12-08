@@ -42,6 +42,7 @@ public:
             else if (cmd == "d") say(pos_.fen());
             else if (cmd == "eval") cmdEval();
             else if (cmd == "status") cmdStatus();
+            else if (cmd == "legalmoves") cmdLegalMoves();
             else if (cmd == "perft") { int d = 1; in >> d; stopSearch(); say("perft(" + std::to_string(d) + ") = " + std::to_string(perft(pos_, d))); }
             else if (cmd == "bench") { int d = 8; in >> d; stopSearch(); runBench(d); }
             else if (cmd == "quit") break;
@@ -64,8 +65,9 @@ private:
         say("option name MultiPV type spin default 1 min 1 max 256");
         say("option name Move Overhead type spin default 10 min 0 max 5000");
         say("option name UCI_AnalyseMode type check default false");
-        say("option name UseNNUE type check default false");
-        say("option name EvalFile type string default <empty>");
+        const bool emb = eval::embeddedNetworkActive();
+        say(std::string("option name UseNNUE type check default ") + (eval::useNnue() ? "true" : "false"));
+        say(std::string("option name EvalFile type string default ") + (emb ? "<embedded>" : "<empty>"));
         say("uciok");
     }
 
@@ -91,7 +93,10 @@ private:
             eval::setUseNnue(on);
             if (on && !eval::networkLoaded()) say("info string UseNNUE is on but no network is loaded (set EvalFile); using classical evaluation");
         } else if (name == "EvalFile") {
-            if (value.empty() || value == "<empty>") { eval::unloadNetwork(); return; }
+            if (value.empty() || value == "<empty>" || value == "<embedded>") {
+                if (!eval::loadEmbeddedNetwork()) eval::unloadNetwork();
+                return;
+            }
             std::string err;
             if (eval::loadNetwork(value, err)) say("info string NNUE network loaded: " + value);
             else say("info string NNUE load failed: " + err);
@@ -171,7 +176,8 @@ private:
         if (const nnue::Network* net = eval::loadedNetwork()) {
             Position p = pos_;
             p.attachNetwork(net);
-            say("nnue: " + std::to_string(eval::evaluate(p)) + " cp (side to move)");
+            say("nnue: " + std::to_string(nnue::evaluate(*net, p.accumulator(), p.sideToMove(), popcount(p.occupied()))) +
+                " cp (side to move)");
         }
     }
 
@@ -184,6 +190,17 @@ private:
         if (pos_.insufficientMaterial()) { say("status insufficient"); return; }
         if (pos_.isDraw(0)) { say("status threefold"); return; }
         say("status ongoing");
+    }
+
+    // Non-standard helper used by tools/match.py to build randomised openings.
+    void cmdLegalMoves() {
+        std::string s = "legalmoves";
+        if (positionOk_) {
+            MoveList ml;
+            generateLegal(pos_, ml);
+            for (int i = 0; i < ml.size; ++i) s += " " + moveToUci(ml.moves[i]);
+        }
+        say(s);
     }
 
     Position pos_;

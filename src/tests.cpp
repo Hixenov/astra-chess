@@ -266,7 +266,7 @@ void testNnue() {
     std::filesystem::remove(path);
 }
 
-// 0.9: bucketed transposition table with ageing
+// Clustered (4-way) transposition table with ageing
 void testTt() {
     std::cout << "[tt]     ";
     const int failuresBefore = g_failures;
@@ -282,17 +282,20 @@ void testTt() {
     tt.store(mk(0x1234, 5, -42, BOUND_EXACT, makeMove(12, 28, F_DOUBLE_PUSH)));
     check(tt.probe(0x1234, out) && out.score == -42 && out.depth == 5 && out.bound == BOUND_EXACT &&
           out.move == makeMove(12, 28, F_DOUBLE_PUSH) && out.eval == 7, "store/probe round trip");
-    // two keys that share a bucket must coexist
-    const Key a = 0x100, b = 0x100 + (Key(1) << 40);  // identical low bits -> same bucket
+    // keys that share a cluster (identical low bits) must coexist up to its capacity
+    auto same = [](int i) { return Key(0x100) + (Key(i + 1) << 40); };
+    const Key a = same(0);
     tt.store(mk(a, 3, 1, BOUND_LOWER, 0));
-    tt.store(mk(b, 4, 2, BOUND_UPPER, 0));
-    check(tt.probe(a, out) && out.score == 1, "bucket keeps first entry");
-    check(tt.probe(b, out) && out.score == 2, "bucket keeps second entry");
-    // a third key in the same bucket evicts the shallower one, not the deeper one
-    const Key c = 0x100 + (Key(2) << 40);
+    for (int i = 1; i < TranspositionTable::CLUSTER; ++i) tt.store(mk(same(i), 4 + i, 10 + i, BOUND_UPPER, 0));
+    check(tt.probe(a, out) && out.score == 1, "cluster keeps first entry");
+    bool all = true;
+    for (int i = 1; i < TranspositionTable::CLUSTER; ++i) all = all && tt.probe(same(i), out) && out.score == 10 + i;
+    check(all, "cluster keeps the other entries");
+    // one more key in the same cluster evicts the shallowest entry, not a deeper one
+    const Key c = same(TranspositionTable::CLUSTER);
     tt.store(mk(c, 9, 3, BOUND_EXACT, 0));
-    check(tt.probe(c, out) && out.score == 3, "third entry stored");
-    check(tt.probe(b, out), "deeper entry survives eviction");
+    check(tt.probe(c, out) && out.score == 3, "extra entry stored");
+    check(tt.probe(same(1), out), "deeper entry survives eviction");
     check(!tt.probe(a, out), "shallowest entry evicted");
     // a shallow update of the same key in the same search must not overwrite a much deeper entry
     tt.store(mk(c, 2, 99, BOUND_LOWER, 0));

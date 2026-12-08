@@ -10,26 +10,32 @@ produces random weights for plumbing tests.
 | Part            | Detail |
 |-----------------|--------|
 | Inputs          | 768 = (own, enemy) x (P N B R Q K) x 64 squares, per perspective; black's view mirrors the board vertically |
-| Hidden layer    | `H <= 256` neurons per perspective, int16 accumulators, updated incrementally in `makeMove` |
-| Activation      | clipped ReLU, `clamp(x, 0, QA)` with `QA = 255` |
-| Output          | dot product of `[acc(stm) \| acc(not stm)]` (2H values) with int16 weights (`QB = 64`) |
-| Scaling         | `eval_cp = (sum + outputBias) * 400 / (QA * QB)` |
+| Hidden layer    | `H <= 1024` neurons per perspective, int16 accumulators, updated incrementally in `makeMove` (AVX2 when available) |
+| Activation      | clipped ReLU `clamp(x, 0, QA)` (v1) or squared clipped ReLU, SCReLU (v2); `QA = 255` |
+| Output          | dot product of `[acc(stm) \| acc(not stm)]` (2H values) with int16 weights (`QB = 64`); v2 picks one of up to 8 output buckets by piece count |
+| Scaling         | CReLU: `(sum + bias) * 400 / (QA * QB)`; SCReLU: `(sum / QA + bias) * 400 / (QA * QB)` |
 
 `Position` keeps one accumulator per ply (`accs_`); `makeMove` copies the parent accumulator and applies the
 add/sub of the moved, captured and promoted pieces; `unmakeMove` just pops it. `--selftest` verifies on
 thousands of random positions that the incrementally updated accumulator equals a from-scratch refresh.
 
-## File format `ASTN` v1 (little endian)
+## File format `ASTN` (little endian)
 
 ```
-char[4] "ASTN" | u32 version=1 | u32 featureSet=1 | u32 hidden
-i16 featureWeights[768][hidden]
-i16 featureBias[hidden]
-i16 outputWeights[2*hidden]      (first `hidden` = side to move, next `hidden` = opponent)
-i32 outputBias
+v1: char[4] "ASTN" | u32 version=1 | u32 featureSet=1 | u32 hidden
+    i16 featureWeights[768][hidden] | i16 featureBias[hidden]
+    i16 outputWeights[2*hidden]      (first `hidden` = side to move, next `hidden` = opponent)
+    i32 outputBias
+v2: char[4] "ASTN" | u32 version=2 | u32 featureSet=1 | u32 hidden | u32 activation (0 CReLU, 1 SCReLU) | u32 buckets
+    i16 featureWeights[768][hidden] | i16 featureBias[hidden]
+    i16 outputWeights[buckets][2*hidden] | i32 outputBias[buckets]
 ```
 
-The loader rejects wrong magic/version/feature set, hidden sizes outside 1..256, truncated files and trailing bytes.
+The trainer writes v2; v1 networks still load. The loader rejects wrong magic/version/feature set, hidden sizes
+outside 1..1024, bucket counts outside 1..8, truncated files and trailing bytes.
+
+A network can be compiled into the binary: `python3 tools/embed_net.py net.nnue && make`. The embedded net is
+loaded and enabled at start-up (`EvalFile` shows `<embedded>`).
 
 ## Using a network
 
@@ -49,8 +55,8 @@ Astra Chess contains a dependency-free trainer for exactly this architecture.
 ./astra --datagen 24000 5 1 data1.txt        # games depth seed outfile (run several seeds in parallel
 ./astra --datagen 24000 5 2 data2.txt        #  processes/machines, then: cat data*.txt > data.txt)
 
-# 2. Train: data out.nnue [hidden=64] [epochs=40] [lambda=0.5] [threads=auto] [lr=0.004]
-./astra --train-nnue data.txt net.nnue 64 40 0.7
+# 2. Train: data out.nnue [hidden=256] [epochs=20] [lambda=0.75] [threads=auto] [lr=0.002] [buckets=8]
+./astra --train-nnue data.txt net.nnue 256 20 0.75
 
 # 3. Use it
 #    setoption name EvalFile value net.nnue
@@ -76,5 +82,4 @@ to the float model (typically a few centipawns), which also verifies that featur
 ## Planned architecture upgrades
 
 * King-bucketed input features (HalfKP-style) with accumulator refresh on king moves.
-* SIMD (AVX2) accumulator updates and output layer; `-march=native` builds already auto-vectorise the loops.
 * Deeper heads (e.g. 2 hidden layers) once data volume justifies it.

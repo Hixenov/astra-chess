@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+* Search: per-ply search stack (`Stack`), continuation history over the last 1/2/4/6 plies, razoring, ProbCut,
+  internal iterative reduction, multi-cut and double extensions in singular search, history/futility/SEE/late-move
+  pruning tuned per depth, evasion pruning and delta pruning in quiescence, correction history applied in quiescence too.
+* Time management: separate soft/hard limits, soft limit scaled by best-move stability; `softNodes` limit for data generation.
+* Transposition table: 64-byte clusters of 4 slots (one cache line), 5-bit generation, PV flag, prefetch on make move,
+  replacement "same key > empty > lowest depth - 8 * age"; `clear()` runs in parallel for large hash sizes.
+* NNUE: format `ASTN` v2 (SCReLU activation, up to 8 output buckets by piece count, hidden layer up to 1024),
+  v1 networks still load; AVX2 inference and accumulator updates; evaluation fades towards a draw with the 50-move
+  counter; a network can be compiled into the binary (`tools/embed_net.py`, `EvalFile=<embedded>`).
+* Trainer: defaults `hidden=256 epochs=20 lambda=0.75 lr=0.002 buckets=8`; `tools/make_net.py` gains `--buckets`/`--lr`.
+* Build: x86-64 builds use `-mavx2 -mbmi -mpopcnt` by default (`make ARCHFLAGS=` for SSE2 only); MSVC support
+  (`build.bat`, intrinsics in `bitboard.h`, binary stdout on Windows).
+* Tools: `legalmoves` UCI helper used by `tools/match.py` for randomised openings; `BIN=` override in `tests/uci_test.sh`.
+* Self-tests: TT test adapted to 4-way clusters.
+
 ## 0.9
 Search/infrastructure release. No absolute strength is claimed (see README).
 * Transposition table: 2-way buckets with 6-bit ageing and depth/age-based replacement (stale entries from earlier

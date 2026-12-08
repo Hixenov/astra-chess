@@ -25,10 +25,12 @@ def main():
     ap.add_argument("--workdir", default="nnue_work")
     ap.add_argument("--procs", type=int, default=max(1, (os.cpu_count() or 2) - 1), help="parallel data generators")
     ap.add_argument("--games-per-proc", type=int, default=5000)
-    ap.add_argument("--depth", type=int, default=6, help="search depth of the data generation games")
-    ap.add_argument("--hidden", type=int, default=128)
-    ap.add_argument("--epochs", type=int, default=40)
-    ap.add_argument("--lambda", dest="lam", type=float, default=0.8, help="target blend: 1.0 = search score, 0.0 = game result")
+    ap.add_argument("--depth", type=int, default=6, help="search depth of the data generation games (>= 1000: soft node limit)")
+    ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--buckets", type=int, default=8, help="output buckets by piece count")
+    ap.add_argument("--lr", type=float, default=0.002)
+    ap.add_argument("--epochs", type=int, default=20)
+    ap.add_argument("--lambda", dest="lam", type=float, default=0.75, help="target blend: 1.0 = search score, 0.0 = game result")
     ap.add_argument("--threads", type=int, default=0, help="training threads (0 = all cores)")
     ap.add_argument("--match", type=int, default=0, help="games of net-vs-classical validation match (0 = skip)")
     ap.add_argument("--movetime", type=int, default=100)
@@ -70,7 +72,7 @@ def main():
 
     # 3. training
     net = os.path.join(args.workdir, "net.nnue")
-    cmd = [engine, "--train-nnue", data, net, str(args.hidden), str(args.epochs), str(args.lam), str(args.threads)]
+    cmd = [engine, "--train-nnue", data, net, str(args.hidden), str(args.epochs), str(args.lam), str(args.threads), str(args.lr), str(args.buckets)]
     print("training:", " ".join(cmd))
     if subprocess.call(cmd) != 0:
         sys.exit("training failed")

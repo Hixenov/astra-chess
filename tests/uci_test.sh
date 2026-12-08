@@ -2,7 +2,7 @@
 # UCI protocol tests for Astra Chess (run via `make test`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-BIN=./astra
+BIN=${BIN:-./astra}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 MOVE_RE='^bestmove [a-h][1-8][a-h][1-8][qrbn]?$'

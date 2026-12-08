@@ -45,20 +45,24 @@ struct Rng {
 int fi[2][768];  // feature index per perspective for (piece*64+square)
 
 struct Layout {
-    int H;
-    std::size_t w1, b1, w2, b2, total;
-    explicit Layout(int hidden) : H(hidden) {
+    int H, B;
+    std::size_t w1, b1, w2, b2, total;  // w2: [B][2H], b2: [B]
+    Layout(int hidden, int buckets) : H(hidden), B(buckets) {
         w1 = 0;
         b1 = std::size_t(768) * H;
         w2 = b1 + H;
-        b2 = w2 + 2 * std::size_t(H);
-        total = b2 + 1;
+        b2 = w2 + std::size_t(B) * 2 * H;
+        total = b2 + B;
     }
 };
 
+constexpr float WMAX = 1.98f;  // |weight| bound: keeps int16 accumulators and the int16 SCReLU product exact
+
 inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 
-// Forward pass: returns the network output o (eval_cp = o * SCALE). au/at receive pre-activations.
+inline float clamp01(float x) { return std::min(std::max(x, 0.0f), 1.0f); }
+
+// Forward pass (SCReLU): returns the network output o (eval_cp = o * SCALE). au/at receive pre-activations.
 inline float forward(const float* P, const Layout& L, const Sample& s, float* au, float* at) {
     const int H = L.H;
     const float* b1 = P + L.b1;
@@ -69,11 +73,12 @@ inline float forward(const float* P, const Layout& L, const Sample& s, float* au
         const float* wt = P + std::size_t(fi[th][s.ps[k]]) * H;
         for (int i = 0; i < H; ++i) { au[i] += wu[i]; at[i] += wt[i]; }
     }
-    const float* w2 = P + L.w2;
-    float o = P[L.b2];
+    const int b = nnue::bucketOf(s.n, L.B);
+    const float* w2 = P + L.w2 + std::size_t(b) * 2 * H;
+    float o = P[L.b2 + b];
     for (int i = 0; i < H; ++i) {
-        o += std::min(std::max(au[i], 0.0f), 1.0f) * w2[i];
-        o += std::min(std::max(at[i], 0.0f), 1.0f) * w2[H + i];
+        const float cu = clamp01(au[i]), ct = clamp01(at[i]);
+        o += cu * cu * w2[i] + ct * ct * w2[H + i];
     }
     return o;
 }
@@ -82,7 +87,6 @@ void trainRange(const std::vector<Sample>& data, const std::vector<std::uint32_t
                 const float* P, const Layout& L, float lambda, float* grad, double* lossOut) {
     const int H = L.H;
     float au[nnue::MAX_HIDDEN], at[nnue::MAX_HIDDEN], du[nnue::MAX_HIDDEN], dt[nnue::MAX_HIDDEN];
-    const float* w2 = P + L.w2;
     double loss = 0;
     for (std::size_t idx = from; idx < to; ++idx) {
         const Sample& s = data[order[idx]];
@@ -92,13 +96,16 @@ void trainRange(const std::vector<Sample>& data, const std::vector<std::uint32_t
         const float err = p - target;
         loss += double(err) * err;
         const float g = 4.0f * err * p * (1.0f - p);
-        grad[L.b2] += g;
+        const int b = nnue::bucketOf(s.n, L.B);
+        const std::size_t ow = L.w2 + std::size_t(b) * 2 * H;
+        const float* w2 = P + ow;
+        grad[L.b2 + b] += g;
         for (int i = 0; i < H; ++i) {
-            const float hu = std::min(std::max(au[i], 0.0f), 1.0f), ht = std::min(std::max(at[i], 0.0f), 1.0f);
-            grad[L.w2 + i] += g * hu;
-            grad[L.w2 + H + i] += g * ht;
-            du[i] = (au[i] > 0.0f && au[i] < 1.0f) ? g * w2[i] : 0.0f;
-            dt[i] = (at[i] > 0.0f && at[i] < 1.0f) ? g * w2[H + i] : 0.0f;
+            const float cu = clamp01(au[i]), ct = clamp01(at[i]);
+            grad[ow + i] += g * cu * cu;
+            grad[ow + H + i] += g * ct * ct;
+            du[i] = (au[i] > 0.0f && au[i] < 1.0f) ? g * w2[i] * 2.0f * cu : 0.0f;
+            dt[i] = (at[i] > 0.0f && at[i] < 1.0f) ? g * w2[H + i] * 2.0f * ct : 0.0f;
             grad[L.b1 + i] += du[i] + dt[i];
         }
         const int us = s.stm, th = us ^ 1;
@@ -111,7 +118,7 @@ void trainRange(const std::vector<Sample>& data, const std::vector<std::uint32_t
     *lossOut = loss;
 }
 
-// Writes the quantised network in ASTN v1 format (see nnue.h).
+// Writes the quantised network in ASTN v2 format (see nnue.h).
 bool exportNet(const std::vector<float>& P, const Layout& L, const std::string& path) {
     std::ofstream out(path, std::ios::binary);
     if (!out) return false;
@@ -125,19 +132,24 @@ bool exportNet(const std::vector<float>& P, const Layout& L, const std::string& 
     w32(nnue::FORMAT_VERSION);
     w32(nnue::FEATURE_SET_PS768);
     w32(std::uint32_t(L.H));
+    w32(nnue::ACT_SCRELU);
+    w32(std::uint32_t(L.B));
     for (std::size_t i = 0; i < std::size_t(768) * L.H; ++i) q16(P[L.w1 + i], nnue::QA);
     for (int i = 0; i < L.H; ++i) q16(P[L.b1 + i], nnue::QA);
-    for (int i = 0; i < 2 * L.H; ++i) q16(P[L.w2 + i], nnue::QB);
-    const std::int32_t ob = std::int32_t(std::lround(double(P[L.b2]) * nnue::QA * nnue::QB));
-    out.write(reinterpret_cast<const char*>(&ob), 4);
+    for (std::size_t i = 0; i < std::size_t(L.B) * 2 * L.H; ++i) q16(P[L.w2 + i], nnue::QB);
+    for (int b = 0; b < L.B; ++b) {
+        const std::int32_t ob = std::int32_t(std::lround(double(P[L.b2 + b]) * nnue::QA * nnue::QB));
+        out.write(reinterpret_cast<const char*>(&ob), 4);
+    }
     return bool(out);
 }
 
 }  // namespace
 
 int runTrain(const std::string& dataFile, const std::string& outFile, int hidden, int epochs, double lambda,
-             int threads, double lr) {
+             int threads, double lr, int buckets) {
     if (hidden < 1 || hidden > nnue::MAX_HIDDEN) { std::cerr << "hidden must be in 1.." << nnue::MAX_HIDDEN << "\n"; return 2; }
+    if (buckets < 1 || buckets > nnue::MAX_BUCKETS) { std::cerr << "buckets must be in 1.." << nnue::MAX_BUCKETS << "\n"; return 2; }
     Position::init();
     eval::init();
     for (int persp = 0; persp < 2; ++persp)
@@ -190,7 +202,7 @@ int runTrain(const std::string& dataFile, const std::string& outFile, int hidden
     if (!anyScore && lambda > 0) { std::cout << "note: data has no score column, using game results only\n"; lambda = 0; }
     std::cout << "loaded " << train.size() << " train / " << val.size() << " validation positions"
               << (skipped ? " (" + std::to_string(skipped) + " invalid skipped)" : "") << ", hidden=" << hidden
-              << ", threads=" << threads << ", lambda=" << lambda << std::endl;
+              << ", buckets=" << buckets << ", threads=" << threads << ", lambda=" << lambda << ", lr=" << lr << std::endl;
 
     // ---- classical baseline on the validation set (same labels) ----
     {
@@ -204,12 +216,12 @@ int runTrain(const std::string& dataFile, const std::string& outFile, int hidden
     }
 
     // ---- init ----
-    const Layout L(hidden);
+    const Layout L(hidden, buckets);
     Rng rng(2024);
     std::vector<float> P(L.total, 0.0f), best;
-    for (std::size_t i = 0; i < std::size_t(768) * hidden; ++i) P[L.w1 + i] = float(rng.normal() * 0.08);
-    for (int i = 0; i < hidden; ++i) P[L.b1 + i] = 0.05f;
-    for (int i = 0; i < 2 * hidden; ++i) P[L.w2 + i] = float(rng.normal() * 0.1);
+    for (std::size_t i = 0; i < std::size_t(768) * hidden; ++i) P[L.w1 + i] = float(rng.normal() * 0.1);
+    for (int i = 0; i < hidden; ++i) P[L.b1 + i] = 0.1f;
+    for (std::size_t i = 0; i < std::size_t(buckets) * 2 * hidden; ++i) P[L.w2 + i] = float(rng.normal() * 0.1);
     std::vector<float> m(L.total, 0.0f), v(L.total, 0.0f);
     std::vector<std::vector<float>> grads(threads, std::vector<float>(L.total));
     std::vector<double> losses(threads);
@@ -251,8 +263,7 @@ int runTrain(const std::string& dataFile, const std::string& outFile, int hidden
                 P[j] -= float(lrNow * (m[j] / c1) / (std::sqrt(v[j] / c2) + 1e-8));
             }
             // keep weights in a range where the int16 accumulators cannot overflow
-            for (std::size_t j = 0; j < L.w2; ++j) P[j] = std::min(1.9f, std::max(-1.9f, P[j]));
-            for (std::size_t j = L.w2; j < L.b2; ++j) P[j] = std::min(120.0f, std::max(-120.0f, P[j]));
+            for (std::size_t j = 0; j < L.b2; ++j) P[j] = std::min(WMAX, std::max(-WMAX, P[j]));
             for (int t = 0; t < threads; ++t) trainLoss += losses[t];
         }
         // validation
@@ -284,7 +295,7 @@ int runTrain(const std::string& dataFile, const std::string& outFile, int hidden
     for (std::size_t i = 0; i < checks; ++i) {
         pos.setFen(valFens[i]);
         pos.attachNetwork(&net);
-        const int q = nnue::evaluate(net, pos.accumulator(), pos.sideToMove());
+        const int q = nnue::evaluate(net, pos.accumulator(), pos.sideToMove(), popcount(pos.occupied()));
         const double f = double(forward(best.data(), L, val[i], au, at)) * nnue::SCALE;
         diff += std::abs(q - f);
         maxDiff = std::max(maxDiff, std::abs(q - f));

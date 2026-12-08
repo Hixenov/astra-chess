@@ -8,7 +8,7 @@ src/position.*    Position: bitboards + mailbox, incremental Zobrist, make/unmak
 src/movegen.*     pseudo-legal generation (all / captures+promotions), legal filter, perft
 src/nnue.*        NNUE network, file loader, accumulator add/sub/refresh, inference
 src/eval.*        tapered hand-crafted eval; switches to NNUE when a network is attached
-src/tt.h          lock-free 2-way bucketed transposition table with ageing (0.9)
+src/tt.h          lock-free transposition table, 4-slot 64-byte clusters with ageing
 src/search.*      iterative deepening, aspiration windows, PVS, TT, null move, LMR, RFP,
                   futility/LMP, SEE pruning, quiescence with SEE filter, killers + history,
                   singular extensions, pawn-structure correction history (0.9)
@@ -40,12 +40,13 @@ Uses in search:
 * quiescence: captures with SEE < 0 are skipped (unless in check)
 * main search: low-depth pruning of moves whose SEE is below `-45*depth` (quiets) / `-90*depth` (captures)
 
-## Transposition table (0.9)
+## Transposition table
 
-Slots are two 64-bit words (`data`, `check = key ^ data`). Two slots form a bucket. `data` carries
-score, static eval, move, depth, 2 bound bits and a 6-bit age. A probe checks both slots; a store updates the
-matching slot (depth-preferred inside the same search) or replaces the slot with the lowest
-`depth - 4 * age_difference`.
+Slots are two 64-bit words (`data`, `check = key ^ data`); a torn read makes them mismatch and counts as a miss.
+Four slots form a 64-byte cluster (one cache line, prefetched when a move is made). `data` carries score, static
+eval, move, depth, 2 bound bits, a PV flag and a 5-bit generation (bumped once per search by `newSearch()`).
+A store reuses the slot with the same key (keeping a much deeper entry from the same search unless the new one is
+exact), otherwise an empty slot, otherwise the slot with the lowest `depth - 8 * age`.
 
 ## Correction history (0.9)
 
