@@ -236,6 +236,11 @@ void testRepetition() {
     check(q.insufficientMaterial(), "KN vs K insufficient");
     q.setFen("8/8/4k3/8/8/4KNN1/8/8 w - - 0 1");
     check(!q.insufficientMaterial(), "KNN vs K is not flagged");
+    q.setFen("8/8/4k3/8/8/4K3/8/R7 w - - 100 80");
+    check(q.isDraw(0), "50-move rule");
+    q.setFen("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 99 80");
+    q.makeMove(q.fromUci("a1a8"));
+    check(!q.isDraw(0), "checkmate on the 100th half-move is not a draw");
     std::cout << (g_failures != failuresBefore ? "FAILED" : "ok") << "\n";
 }
 
@@ -321,6 +326,12 @@ void testSearch() {
         const SearchResult r = s.think(p, lim, false);
         check(moveToUci(r.best) == "a1a8", "finds back-rank mate in 1 (got " + moveToUci(r.best) + ")");
         check(r.score >= MATE_IN_MAX, "reports a mate score");
+    }
+    {
+        Position p;  // same mate with the 50-move counter at 99: the mate must still be found
+        p.setFen("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 99 80");
+        const SearchResult r = s.think(p, lim, false);
+        check(moveToUci(r.best) == "a1a8", "finds mate in 1 at half-move 99 (got " + moveToUci(r.best) + ")");
     }
     {
         Position p;  // black queen hangs to the knight
