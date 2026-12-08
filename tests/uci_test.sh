@@ -44,7 +44,7 @@ position startpos
 go depth 6
 @wait 1
 EOF
-grep -q '^id name Astra Chess 0.9$' "$TMP/a.txt"
+grep -q '^id name Astra Chess 0.9byClaude$' "$TMP/a.txt"
 grep -q '^option name Hash type spin' "$TMP/a.txt"
 grep -q '^option name UseNNUE type check' "$TMP/a.txt"
 grep -q '^option name MultiPV type spin' "$TMP/a.txt"
@@ -316,4 +316,4 @@ if [ "$BENCH" != "$EXPECTED" ]; then
     exit 1
 fi
 
-printf 'All Astra Chess 0.9 UCI tests passed.\n'
+printf 'All Astra Chess 0.9byClaude UCI tests passed.\n'

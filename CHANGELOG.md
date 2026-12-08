@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.9byClaude
+Released from the `by-Claude` branch; the original 0.9 stays on `main`. No absolute strength is claimed (see README
+and `docs/ELO.md` for the match against 0.9).
+* Rules: a checkmate delivered on the 100th half-move takes precedence over the 50-move rule (the search used to
+  miss a mate in 1 at half-move 99).
+* UCI: real pondering - `Ponder` option, `go ponder` no longer acts like `go infinite`, `ponderhit` starts the clock
+  and applies the time limits, no `bestmove` is sent while pondering.
+* UCI: `UCI_LimitStrength` / `UCI_Elo` (800-2400) cap the depth and pick among 4 candidate moves with level-dependent
+  noise; `go infinite` analysis stays at full strength. The Elo scale is uncalibrated.
+* Release: SSE2-only `-compat` binaries for Linux and Windows next to the AVX2 ones; `make static` / `make native`
+  no longer race `clean` under `make -j`.
+* Tests/CI: UCI tests wait for `bestmove` instead of sleeping (`ASTRA_TEST_SLOWDOWN` for slow runners), bench
+  node-count signature (`tests/bench_signature.txt`), UCI suite under ASan/UBSan and a ThreadSanitizer job.
 * Search: per-ply search stack (`Stack`), continuation history over the last 1/2/4/6 plies, razoring, ProbCut,
   internal iterative reduction, multi-cut and double extensions in singular search, history/futility/SEE/late-move
   pruning tuned per depth, evasion pruning and delta pruning in quiescence, correction history applied in quiescence too.

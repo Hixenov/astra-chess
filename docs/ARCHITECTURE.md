@@ -12,7 +12,8 @@ src/tt.h          lock-free transposition table, 4-slot 64-byte clusters with ag
 src/search.*      iterative deepening, aspiration windows, PVS, TT, null move, LMR, RFP,
                   futility/LMP, SEE pruning, quiescence with SEE filter, killers + history,
                   singular extensions, pawn-structure correction history (0.9)
-src/uci.*         UCI protocol, search thread, `status` helper for tools/match.py
+src/uci.*         UCI protocol, search thread, pondering (go ponder / ponderhit), UCI_LimitStrength,
+                  `status` / `legalmoves` helpers for tools/match.py
 src/tests.*       --selftest (perft, SEE, hashing, legality cross-check, NNUE, TT) and --bench
 tools/match.py    automatic matches, Elo +- CI, LOS, SPRT
 ```

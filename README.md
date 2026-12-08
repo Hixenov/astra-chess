@@ -1,4 +1,7 @@
-# Astra Chess 0.9
+# Astra Chess 0.9byClaude
+
+This is the `by-Claude` line of Astra Chess: the 0.9 release plus the search, transposition-table, NNUE, build
+and UCI work done with Claude. The original 0.9 stays on the `main` branch.
 
 A UCI chess engine in C++17, developed in the spirit of
 [Stockfish](https://github.com/official-stockfish/Stockfish), [Velvet](https://github.com/mhonert/velvet-chess)
@@ -12,7 +15,12 @@ In particular, nothing in this repository demonstrates a rating of 2900 or any o
 
 Astra Chess speaks standard UCI. Build it (`make`) or download a binary from the GitHub *Releases* page
 (built by CI for Linux, Windows and macOS), then add it as a **local UCI engine** in your GUI.
-Supports `Threads` (multi-core search), `MultiPV` analysis, `Hash`, `Move Overhead`. Details: [`docs/GUI.md`](docs/GUI.md).
+Supports `Threads` (multi-core search), `MultiPV` analysis, `Hash`, `Move Overhead`, `Ponder` (thinking on the
+opponent's time) and `UCI_LimitStrength` / `UCI_Elo` (a weaker opponent for human players). Details: [`docs/GUI.md`](docs/GUI.md).
+
+Which binary to download: the x86-64 binaries need a CPU with AVX2 (Intel Haswell / AMD Zen or newer, roughly 2013+).
+On an older CPU, or if the engine exits with "illegal instruction", use the `-compat` build
+(`astra-windows-x86_64-compat.exe`, `astra-linux-x86_64-compat`), which only needs SSE2 and is slower.
 
 ## Build and run
 
@@ -25,16 +33,21 @@ make test       # self-test + UCI protocol tests
 ./astra --perft 5
 ```
 
-## What's new in 0.9
+## What's new in 0.9byClaude (compared with 0.9)
 
 | Area | Change |
 |------|--------|
-| **Transposition table** | 2-way buckets with 6-bit ageing and depth/age replacement; per-search generation; `hashfull` reports current-age entries |
-| **Search** | Pawn-structure correction history (learned static-eval error, applied to pruning decisions) |
-| **Time management** | Soft limit scaled by best-move stability and score drop between iterations |
-| **Tests** | New TT unit test, Scholar's-mate search test, UCI suite updated |
+| **Search** | Per-ply search stack, continuation history (1/2/4/6 plies), razoring, ProbCut, internal iterative reduction, multi-cut and double extensions, more pruning (history, futility, SEE, late-move, evasion, delta), correction history also in quiescence |
+| **Time management** | Separate soft and hard limits; soft limit scaled by best-move stability |
+| **Transposition table** | 64-byte clusters of 4 slots (one cache line) with prefetch, PV flag and ageing; parallel clear for large hashes |
+| **NNUE** | Network format v2 (SCReLU, output buckets, hidden layer up to 1024), AVX2 inference, networks can be compiled into the binary |
+| **Rules** | Checkmate on the 100th half-move now wins instead of being scored as a 50-move draw |
+| **UCI** | Real pondering (`Ponder`, `go ponder`, `ponderhit`); `UCI_LimitStrength` / `UCI_Elo` (800-2400, uncalibrated) for weaker play |
+| **Builds** | AVX2 by default, SSE2-only `-compat` release binaries for older CPUs, MSVC `build.bat` |
+| **Tests / CI** | UCI tests wait for `bestmove` instead of fixed sleeps, bench node-count signature, UCI suite under ASan/UBSan and ThreadSanitizer |
 
-Earlier versions: Lazy SMP, singular extensions, capture history, NNUE toolchain, Texel tuning, see `CHANGELOG.md`.
+Full list: [`CHANGELOG.md`](CHANGELOG.md). Earlier versions: Lazy SMP, singular extensions, capture history, NNUE
+toolchain, Texel tuning.
 
 ## Measured results (all against earlier Astra versions, single core)
 
@@ -78,11 +91,13 @@ python3 tools/match.py ./astra ./astra-old --games 1000 --movetime 100 --concurr
 
 ## Known limitations
 
-* Standard chess only (no Chess960), no Syzygy, no pondering, no `searchmoves`.
+* Standard chess only (no Chess960), no Syzygy, no `searchmoves`.
 * SEE does not exclude absolutely pinned recapturers; promotions/en passant count as neutral.
 * Some tuned weights are odd (e.g. a negative 2nd-rank passed-pawn middlegame bonus); they fit the data but are
   unproven in long games.
-* The default build targets AVX2 (Haswell, 2013+) on x86-64; use `make ARCHFLAGS=` for older CPUs.
+* The default build targets AVX2 (Haswell, 2013+) on x86-64; use the `-compat` release binaries or `make ARCHFLAGS=`
+  on older CPUs.
+* `UCI_Elo` is a rough guess, not calibrated against rated players.
 * The classical evaluation is simple; no trained NNUE network is bundled (a first net trained on 1.5M positions was
   not proven stronger). Absolute strength is unmeasured.
 
@@ -90,4 +105,4 @@ python3 tools/match.py ./astra ./astra-old --games 1000 --movetime 100 --concurr
 
 1. Scale up NNUE: tens of millions of positions, king-bucketed features; validate by games.
 2. SPSA tuning of search constants; longer-time-control validation on a multi-core machine.
-3. Gauntlet against rated engines to get an Elo anchor; Syzygy, pondering.
+3. Gauntlet against rated engines to get an Elo anchor (and to calibrate `UCI_Elo`); Syzygy.
