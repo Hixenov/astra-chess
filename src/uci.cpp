@@ -40,6 +40,7 @@ public:
             else if (cmd == "position") cmdPosition(in);
             else if (cmd == "go") cmdGo(in);
             else if (cmd == "stop") stopSearch();
+            else if (cmd == "ponderhit") searcher_.ponderhit();
             else if (cmd == "setoption") cmdSetOption(in);
             else if (cmd == "d") say(pos_.fen());
             else if (cmd == "eval") cmdEval();
@@ -66,6 +67,7 @@ private:
         say("option name Threads type spin default 1 min 1 max 64");
         say("option name MultiPV type spin default 1 min 1 max 256");
         say("option name Move Overhead type spin default 10 min 0 max 5000");
+        say("option name Ponder type check default false");
         say("option name UCI_AnalyseMode type check default false");
         say("option name UCI_LimitStrength type check default false");
         say("option name UCI_Elo type spin default " + std::to_string(strength::DEFAULT_ELO) + " min " +
@@ -160,7 +162,8 @@ private:
             else if (tok == "binc") { in >> lim.binc; }
             else if (tok == "movestogo") { in >> lim.movestogo; }
             else if (tok == "nodes") { in >> v; lim.nodes = std::uint64_t(std::max(0LL, v)); }
-            else if (tok == "infinite" || tok == "ponder") { lim.infinite = true; }
+            else if (tok == "infinite") { lim.infinite = true; }
+            else if (tok == "ponder") { lim.ponder = true; }
             else if (tok == "mate") { int n = 0; in >> n; lim.depth = std::min(lim.depth, std::max(1, 2 * n)); }
         }
         // Reduced strength applies to games only; analysis (`go infinite`) always runs at full strength.
@@ -170,13 +173,14 @@ private:
             lim.depth = std::min(lim.depth, strength::depthLimit(level));
             lim.multiPv = std::max(lim.multiPv, strength::MULTI_PV);
         }
+        searcher_.startClock(lim.ponder);
         Position copy = pos_;
         worker_ = std::thread([this, copy, lim, weak, level]() mutable {
             SearchResult r = searcher_.think(copy, lim, true);
             if (weak && !r.lines.empty()) r.best = strength::pickMove(r.lines, level, rng_);
-            if (lim.infinite) {  // UCI: do not report a move before "stop"
-                while (!stopFlag_.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
+            // UCI: no bestmove before "stop" (infinite) or before "stop"/"ponderhit" (pondering).
+            while ((lim.infinite || searcher_.pondering()) && !stopFlag_.load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             say("bestmove " + moveToUci(r.best));
         });
     }

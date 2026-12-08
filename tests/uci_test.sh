@@ -266,6 +266,43 @@ EOF
 grep -q '^info depth 6 ' "$TMP/t.txt"
 if grep -q ' multipv ' "$TMP/t.txt"; then echo "analysis must not use the weak-play MultiPV" >&2; exit 1; fi
 
+# 18. Pondering: no bestmove while pondering (even after the clock would have run out), bestmove soon
+# after ponderhit; `stop` during ponder yields exactly one bestmove; Ponder option advertised
+grep -q '^option name Ponder type check default false$' "$TMP/a.txt"
+uci "$TMP/u.txt" <<'EOF'
+setoption name Ponder value true
+position startpos moves e2e4 e7e5
+go ponder wtime 300 btime 300
+@sleep 0.6
+isready
+@sleep 0.1
+ponderhit
+@wait 1
+EOF
+[ "$(grep -c '^bestmove' "$TMP/u.txt")" -eq 1 ]
+# readyok must come before the bestmove: the engine kept pondering past its 300 ms clock
+[ "$(grep -n -m1 '^readyok$' "$TMP/u.txt" | cut -d: -f1)" -lt "$(grep -n -m1 '^bestmove' "$TMP/u.txt" | cut -d: -f1)" ]
+grep -Eq "$MOVE_RE" "$TMP/u.txt"
+uci "$TMP/v.txt" <<'EOF'
+position startpos moves e2e4
+go ponder wtime 60000 btime 60000
+@sleep 0.3
+stop
+@wait 1
+EOF
+[ "$(grep -c '^bestmove' "$TMP/v.txt")" -eq 1 ]
+# a position whose search ends at once (only one legal move) still waits for ponderhit
+uci "$TMP/w.txt" <<'EOF'
+position fen 7k/8/8/8/8/8/6q1/K7 w - - 0 1
+go ponder wtime 1000 btime 1000
+@sleep 0.5
+isready
+ponderhit
+@wait 1
+EOF
+[ "$(grep -n -m1 '^readyok$' "$TMP/w.txt" | cut -d: -f1)" -lt "$(grep -n -m1 '^bestmove' "$TMP/w.txt" | cut -d: -f1)" ]
+grep -q '^bestmove a1b1$' "$TMP/w.txt"
+
 # 17. Deterministic node count for a fixed-depth bench (regression signature).
 # A change that alters the search must update tests/bench_signature.txt (run with ASTRA_UPDATE_BENCH=1).
 BENCH=$($BIN --bench 6 | tail -1 | awk '{print $1}')

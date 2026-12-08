@@ -26,8 +26,9 @@ should cover GUI/process latency; raise it if you see time losses.
 | `Move Overhead` | 10 | Milliseconds reserved per move for GUI/communication latency |
 | `UseNNUE` | false | Use a loaded NNUE network (see `NNUE.md`) |
 | `EvalFile` | empty | Path of an `ASTN` network file |
+| `Ponder` | false | Lets the GUI use pondering (thinking on the opponent's time): `go ponder` + `ponderhit` |
 | `UCI_LimitStrength` | false | Play weaker in games (depth cap + a random pick among 4 candidate moves). Analysis (`go infinite`) stays at full strength |
 | `UCI_Elo` | 1500 | Target strength for `UCI_LimitStrength`, 800-2400. A rough guess, **not calibrated** against rated players |
 | `UCI_AnalyseMode` | false | Accepted for GUI compatibility; no behaviour change |
 
-Not supported: Chess960, pondering, `searchmoves`.
+Not supported: Chess960, `searchmoves`.

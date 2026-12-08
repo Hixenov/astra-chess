@@ -23,6 +23,7 @@ struct Limits {
     std::uint64_t nodes = 0;      // 0 = unlimited (hard limit)
     std::uint64_t softNodes = 0;  // 0 = unlimited; stop after the iteration that passes it (data generation)
     bool infinite = false;
+    bool ponder = false;  // `go ponder`: no time-based stop until ponderhit (see Searcher::startClock)
     int multiPv = 1;
     int moveOverheadMs = 10;
 };
@@ -60,6 +61,13 @@ public:
     int threads() const { return threads_; }
     void clear();  // new game: clears TT, history, killers
     void stop() { stop_.store(true, std::memory_order_relaxed); }
+
+    // Pondering. The UCI thread calls startClock(true) before launching a `go ponder` search, so a
+    // `ponderhit` that arrives before the search thread starts is not lost. ponderhit() restarts the
+    // clock used for time management and lets the time limits apply.
+    void startClock(bool ponder);
+    void ponderhit();
+    bool pondering() const { return pondering_.load(std::memory_order_acquire); }
 
     // Blocking search. `pos` is taken by value-reference and is restored on return.
     SearchResult think(Position& pos, const Limits& limits, bool printInfo = true);
@@ -112,7 +120,10 @@ private:
     Move rootExcluded_[256];
     int nRootExcluded_ = 0;
 
-    std::chrono::steady_clock::time_point start_;
+    std::chrono::steady_clock::time_point start_;  // search start (info output)
+    std::atomic<std::int64_t> tmStartNs_{0};        // time-management start (go, or ponderhit)
+    std::atomic<bool> pondering_{false};
+    long long tmElapsedMs() const;
     long long softMs_ = -1, hardMs_ = -1;
     std::uint64_t nodeLimit_ = 0;
     bool verbose_ = true;
