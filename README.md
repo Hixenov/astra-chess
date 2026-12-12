@@ -53,6 +53,7 @@ toolchain, Texel tuning.
 
 | Test | Games | Result | Note |
 |------|-------|--------|------|
+| **0.9byClaude vs 0.9** (`by-Claude` 59761bd vs `main` 1664029), 5 s + 0.05 s, 3 games in parallel on 4 cores | 1200 | +721 =368 -111 | **about +195 Elo, 95% CI +178..+213, LOS 100%** |
 | 0.9 vs 0.8-equivalent (legacy TT, no correction history, old time management), 40 ms/move | 160 | +42 =82 -36 | about +13 Elo, 95% CI -25..+51, LOS 75% (**not statistically confirmed**; no regression detected) |
 | 0.8 candidate (singular extensions + capture history) vs 0.7 | 249 | +86 =97 -66 | about +28 Elo, 95% CI -6..+62 (not confirmed) |
 | Texel-tuned weights vs untuned | 194 | +88 =41 -65 | about +41 Elo, 95% CI -2..+86, LOS ~97% (not yet confirmed) |
