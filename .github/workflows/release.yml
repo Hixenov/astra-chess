@@ -3,6 +3,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag whose release gets the rebuilt binaries (empty: build only)'
+        required: false
+        default: ''
 jobs:
   build:
     strategy:
@@ -16,7 +21,7 @@ jobs:
           - os: ubuntu-latest
             name: astra-linux-x86_64-compat
             file: astra
-            make: make static ARCHFLAGS=
+            make: make static ARCHFLAGS="-march=x86-64 -mtune=generic"
           - os: windows-latest
             name: astra-windows-x86_64.exe
             file: astra.exe
@@ -24,7 +29,7 @@ jobs:
           - os: windows-latest
             name: astra-windows-x86_64-compat.exe
             file: astra.exe
-            make: make static ARCHFLAGS=
+            make: make static ARCHFLAGS="-march=x86-64 -mtune=generic"
           - os: macos-latest
             name: astra-macos
             file: astra
@@ -35,6 +40,8 @@ jobs:
         shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: msys2/setup-msys2@v2
         if: matrix.os == 'windows-latest'
         with:
@@ -52,7 +59,7 @@ jobs:
           path: ${{ matrix.name }}
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -62,4 +69,6 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: astra-*
+          overwrite_files: true
